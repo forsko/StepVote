@@ -1,0 +1,18 @@
+{
+  "model": "Qwen/Qwen2.5-3B-Instruct",
+  "dtype": "half",
+  "max_model_len": 8192,
+  "max_tokens": 2048,
+  "temperature": 0.7,
+  "top_p": 0.95,
+  "m_initial_paths": 16,
+  "suffixes_per_path": 1,
+  "top_k_confidence": 20,
+  "window_width": 8,
+  "rollback_threshold": 0.3,
+  "nll_jump_threshold": 0.1,
+  "vote_mode": "global",
+  "seeds_3b": [20261126, 20261127, 20261128],
+  "seed_7b": 20261126,
+  "bootstrap_resamples": 10000
+}
