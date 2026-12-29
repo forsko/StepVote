@@ -21,7 +21,14 @@ from .config import StepVoteConfig
 from .data import load_benchmark
 from .prompts import build_prompt, stop_tokens_for
 from .steps import decode_positions, prefix_from_steps, split_steps, step_char_bounds
-from .voting import Candidate, answer_from, build_dual_track_candidates, equivalent, weighted_vote
+from .voting import (
+    Candidate,
+    answer_from,
+    build_dual_track_candidates,
+    equivalent,
+    pairwise_high_vote,
+    weighted_vote,
+)
 
 FIRST_SEED = 20261126
 
@@ -257,16 +264,38 @@ class StepVoteRunner:
                 local_pool.extend([z0, z1])
 
             stepvote_pred = weighted_vote(local_pool, mode=self.config.vote_mode)
+            local_uniform_pred = weighted_vote(local_pool, mode="uniform")
+            pairwise_pred = pairwise_high_vote(local_pool)
             local_tokens = sum(c.generated_tokens for c in local_pool)
+            local_covered = int(any(equivalent(gold, c.answer) for c in local_pool if c.answer))
+            local_err_to_ok = sum(
+                1
+                for i in range(0, len(local_pool), 2)
+                if not equivalent(gold, local_pool[i].answer) and equivalent(gold, local_pool[i + 1].answer)
+            )
+            local_ok_to_err = sum(
+                1
+                for i in range(0, len(local_pool), 2)
+                if equivalent(gold, local_pool[i].answer) and not equivalent(gold, local_pool[i + 1].answer)
+            )
             methods_out: Dict[str, Any] = {
                 "StepVote": {
                     "prediction": stepvote_pred,
                     "correct": int(equivalent(gold, stepvote_pred)),
+                    "covered": local_covered,
                     "output_tokens": local_tokens,
+                    "err_to_ok": local_err_to_ok,
+                    "ok_to_err": local_ok_to_err,
                 },
                 "Local-Only": {
-                    "prediction": weighted_vote(local_pool, mode="uniform"),
-                    "correct": int(equivalent(gold, weighted_vote(local_pool, mode="uniform"))),
+                    "prediction": local_uniform_pred,
+                    "correct": int(equivalent(gold, local_uniform_pred)),
+                    "covered": local_covered,
+                    "output_tokens": local_tokens,
+                },
+                "Pairwise-High": {
+                    "prediction": pairwise_pred,
+                    "correct": int(equivalent(gold, pairwise_pred)),
                     "output_tokens": local_tokens,
                 },
             }
@@ -276,13 +305,17 @@ class StepVoteRunner:
                     Candidate(t["text"], answer_from(t["text"]), None, None, t["token_count"])
                     for t in (initial_groups[q_idx] + extra_sc_groups[q_idx])
                 ]
-                for name, sub in [("Single", sc_cands[:1]), ("SC@16", sc_cands[:m]), ("SC@32", sc_cands)]:
+                for k_sc in range(1, len(sc_cands) + 1):
+                    sub = sc_cands[:k_sc]
                     pred = weighted_vote(sub, mode="uniform")
-                    methods_out[name] = {
+                    rec = {
                         "prediction": pred,
                         "correct": int(equivalent(gold, pred)),
                         "output_tokens": sum(c.generated_tokens for c in sub),
                     }
+                    methods_out[f"SC@{k_sc}"] = rec
+                    if k_sc == 1:
+                        methods_out["Single"] = dict(rec)
 
                 nll_pool: List[Candidate] = []
                 for d_idx, tr in enumerate(initial_groups[q_idx]):

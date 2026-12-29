@@ -13,7 +13,16 @@ from stepvote.confidence import (
     token_confidence_from_top_logprobs,
 )
 from stepvote.steps import prefix_from_steps, split_steps, step_char_bounds
-from stepvote.voting import Candidate, answer_from, build_dual_track_candidates, equivalent, weighted_vote
+from stepvote.voting import (
+    Candidate,
+    answer_from,
+    build_dual_track_candidates,
+    equivalent,
+    pairwise_high_vote,
+    weighted_vote,
+)
+from eval.evaluate_results import match_equal_budget_sc
+import numpy as np
 
 
 class TestStepVoteCore(unittest.TestCase):
@@ -91,6 +100,32 @@ class TestStepVoteCore(unittest.TestCase):
         keep, trig = first_nll_jump([0.25, 0.28, 0.45, 0.30], threshold=0.1)
         self.assertTrue(trig)
         self.assertEqual(keep, 2)
+
+    def test_pairwise_high_and_equal_budget_matching(self) -> None:
+        pool = [
+            Candidate("...", "10", global_conf=12.0, suffix_conf=11.0, generated_tokens=100),
+            Candidate("...", "15", global_conf=17.0, suffix_conf=18.0, generated_tokens=60),
+            Candidate("...", "10", global_conf=16.0, suffix_conf=17.5, generated_tokens=100),
+            Candidate("...", "15", global_conf=18.0, suffix_conf=19.0, generated_tokens=70),
+        ]
+        self.assertEqual(pairwise_high_vote(pool), "15")
+
+        acc_mat = {
+            "SC@1": np.array([[1.0], [0.0], [0.0], [1.0]]),
+            "SC@2": np.array([[1.0], [1.0], [0.0], [1.0]]),
+            "SC@3": np.array([[1.0], [1.0], [0.0], [1.0]]),
+            "StepVote": np.array([[1.0], [1.0], [1.0], [1.0]]),
+        }
+        tok_mat = {
+            "SC@1": np.array([[200.0]] * 4),
+            "SC@2": np.array([[410.0]] * 4),
+            "SC@3": np.array([[620.0]] * 4),
+            "StepVote": np.array([[430.0]] * 4),
+        }
+        matched = match_equal_budget_sc("StepVote", acc_mat, tok_mat)
+        self.assertEqual(matched["closest_mean_budget"]["matched_baseline"], "SC@2")
+        self.assertEqual(matched["max_under_budget"]["matched_baseline"], "SC@2")
+        self.assertAlmostEqual(matched["closest_mean_budget"]["delta_accuracy_pp"], 25.0, places=2)
 
 
 if __name__ == "__main__":

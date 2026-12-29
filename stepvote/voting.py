@@ -198,3 +198,14 @@ def weighted_vote(
         return ""
     best_idx = max(range(len(group_leaders)), key=group_totals.__getitem__)
     return group_leaders[best_idx]
+
+
+def pairwise_high_vote(candidates: Sequence[Candidate]) -> str:
+    """Pairwise single-choice diagnostic (Sec. 6.2 Table 6): keep higher suffix-confidence branch per pair."""
+    selected: list[Candidate] = []
+    for idx in range(0, len(candidates), 2):
+        z0, z1 = candidates[idx], candidates[idx + 1]
+        s0 = z0.suffix_conf if z0.suffix_conf is not None else float("-inf")
+        s1 = z1.suffix_conf if z1.suffix_conf is not None else float("-inf")
+        selected.append(z1 if s1 > s0 else z0)
+    return weighted_vote(selected, mode="uniform")

@@ -1,4 +1,4 @@
-"""Paired question-level bootstrap evaluation, token savings, and interaction analysis."""
+"""Paired question-level bootstrap evaluation, equal-budget SC matching, and DiD interaction analysis."""
 
 from __future__ import annotations
 
@@ -39,6 +39,40 @@ def paired_bootstrap_ci(
     return float(low), float(high)
 
 
+def match_equal_budget_sc(
+    target_method: str,
+    acc_mat: Dict[str, np.ndarray],
+    tok_mat: Dict[str, np.ndarray],
+) -> Dict[str, dict]:
+    """Match `target_method` against SC@1..SC@K under closest-mean and max-under-target rules."""
+    sc_keys = sorted(
+        (k for k in tok_mat if k.startswith("SC@") and k[3:].isdigit()),
+        key=lambda name: int(name[3:]),
+    )
+    if not sc_keys or target_method not in tok_mat:
+        return {}
+
+    target_tok = float(tok_mat[target_method].mean())
+    target_q = acc_mat[target_method].mean(axis=1)
+
+    closest_sc = min(sc_keys, key=lambda k: abs(float(tok_mat[k].mean()) - target_tok))
+    under_candidates = [k for k in sc_keys if float(tok_mat[k].mean()) <= target_tok]
+    under_sc = max(under_candidates, key=lambda k: float(tok_mat[k].mean())) if under_candidates else sc_keys[0]
+
+    out: Dict[str, dict] = {}
+    for rule_name, sc_name in [("closest_mean_budget", closest_sc), ("max_under_budget", under_sc)]:
+        sc_tok = float(tok_mat[sc_name].mean())
+        q_diff = target_q - acc_mat[sc_name].mean(axis=1)
+        ci_l, ci_h = paired_bootstrap_ci(q_diff)
+        out[rule_name] = {
+            "matched_baseline": sc_name,
+            "delta_tokens": round(target_tok - sc_tok, 1),
+            "delta_accuracy_pp": round(float(q_diff.mean() * 100.0), 2),
+            "paired_95_ci_pp": [round(ci_l, 2), round(ci_h, 2)],
+        }
+    return out
+
+
 def summarize_runs(paths: Sequence[Path], baseline: str = "StepBack-NLL") -> Dict[str, dict]:
     by_qid = load_runs(paths)
     qids = list(by_qid.keys())
@@ -60,8 +94,13 @@ def summarize_runs(paths: Sequence[Path], baseline: str = "StepBack-NLL") -> Dic
     sc32_mean_tokens = float(tok_mat["SC@32"].mean()) if "SC@32" in tok_mat else None
     base_q_means = acc_mat[baseline].mean(axis=1) if baseline in acc_mat else None
 
+    headline_methods = [
+        m for m in sample_methods
+        if not (m.startswith("SC@") and m not in {"SC@16", "SC@32"})
+    ]
+
     report: Dict[str, dict] = {}
-    for m_name in sample_methods:
+    for m_name in headline_methods:
         per_seed_acc = acc_mat[m_name].mean(axis=0) * 100.0
         mean_acc = float(per_seed_acc.mean())
         std_acc = float(per_seed_acc.std(ddof=1)) if len(seeds) > 1 else 0.0
@@ -80,6 +119,11 @@ def summarize_runs(paths: Sequence[Path], baseline: str = "StepBack-NLL") -> Dic
             entry[f"delta_vs_{baseline}_pp"] = round(float(q_diff.mean() * 100.0), 2)
             entry["paired_95_ci_pp"] = [round(ci_low, 2), round(ci_high, 2)]
         report[m_name] = entry
+
+    # Equal-output-budget SC matching (Table 3 & Appendix Table 12)
+    matched = match_equal_budget_sc("StepVote", acc_mat, tok_mat)
+    if matched:
+        report["StepVote_EqualBudget_SC"] = matched
 
     # Difference-in-differences interaction between Local Rollback and Adaptive Voting (Eq. 13)
     req = {"StepVote", "Local-Only", "Weight-Only", "StepBack-NLL"}
